@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Cache-cache GPS</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: system-ui, -apple-system, sans-serif; }
+  #map { position: fixed; inset: 0; z-index: 0; }
+  .overlay { position: fixed; inset: 0; z-index: 1000; background: #111; display: flex; flex-direction: column; justify-content: center; padding: 24px; gap: 12px; }
+  h1 { text-align: center; margin: 0 0 12px; }
+  h3 { margin: 14px 0 6px; }
+  button { font-size: 17px; padding: 14px; border: 0; border-radius: 12px; background: #2d7ff9; color: #fff; font-weight: 600; width: 100%; margin-top: 8px; }
+  button.sec { background: #333; }
+  button.red { background: #d33; }
+  button.small { width: auto; padding: 8px 12px; font-size: 14px; margin: 0 0 0 8px; }
+  input[type=text], input[type=number] { font-size: 18px; padding: 12px; border-radius: 10px; border: 1px solid #444; background: #222; color: #eee; width: 100%; }
+  input[type=range] { width: 100%; }
+  label { display: block; margin-top: 10px; font-size: 15px; }
+  label.check { display: flex; gap: 8px; align-items: center; }
+  .row { display: flex; gap: 8px; align-items: flex-end; }
+  .row > * { flex: 1; }
+  .hint { color: #999; font-size: 14px; margin: 6px 0; }
+  .code { font-size: 20px; display: flex; align-items: center; }
+  .code b { font-size: 26px; letter-spacing: 3px; margin-left: 8px; color: #6af; }
+  .player { padding: 10px; background: #222; border-radius: 10px; margin: 5px 0; display: flex; justify-content: space-between; align-items: center; }
+  .badge { font-size: 13px; padding: 4px 8px; border-radius: 8px; background: #2c4; color: #000; font-weight: 700; }
+  .badge.hider { background: #e04; color: #fff; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; z-index: 900; background: rgba(17,17,17,.92); padding: 10px 14px; font-size: 15px; display: none; }
+  #bar .big { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  #flash, #zoneAlert { position: fixed; left: 10px; right: 10px; z-index: 950; padding: 14px; border-radius: 12px; font-weight: 700; text-align: center; display: none; color: #fff; }
+  #flash { top: 80px; }
+  #zoneAlert { top: 140px; background: #d33; }
+  #panel { position: fixed; bottom: 0; left: 0; right: 0; z-index: 900; background: rgba(17,17,17,.95); padding: 14px; max-height: 55vh; overflow-y: auto; border-radius: 16px 16px 0 0; display: none; }
+  .leaflet-tooltip { font-weight: 700; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<!-- Écran d'accueil -->
+<div id="home" class="overlay">
+  <h1>🫣 Cache-cache GPS</h1>
+  <p id="configWarn" class="hint" style="color:#f66;display:none">⚠️ Config Firebase manquante : colle-la dans index.html (firebaseConfig).</p>
+  <input type="text" id="nameIn" placeholder="Ton pseudo" maxlength="20">
+  <button id="btnCreate">Créer une partie</button>
+  <div class="row">
+    <input type="text" id="codeIn" placeholder="CODE" maxlength="4" style="text-transform:uppercase">
+    <button id="btnJoin" class="sec">Rejoindre</button>
+  </div>
+  <button id="btnResume" class="sec" style="display:none"></button>
+  <p class="hint">Pendant la partie, garde l'app ouverte : écran éteint = GPS coupé.</p>
+</div>
+
+<div id="bar"></div>
+<div id="flash"></div>
+<div id="zoneAlert"></div>
+
+<!-- Panneau du bas -->
+<div id="panel">
+  <!-- Lobby -->
+  <div id="lobbyBox">
+    <div class="code">Partie <b id="codeTxt"></b><button id="btnShare" class="small">Partager</button></div>
+    <div id="adminBox">
+      <p class="hint">👆 Tape sur la carte pour placer le centre de la zone.</p>
+      <button id="btnCenterMe" class="sec">📍 Centrer la zone sur moi</button>
+      <label>Rayon de la zone : <b id="radiusTxt"></b> m
+        <input type="range" id="radiusIn" min="100" max="2000" step="50">
+      </label>
+      <div class="row">
+        <label>Révélation (min)<input type="number" id="intervalIn" min="1" max="60"></label>
+        <label>Durée (min)<input type="number" id="durationIn" min="5" max="300"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="showSeekersIn"> Les cachés voient les chercheurs en direct</label>
+    </div>
+    <p id="paramsTxt" class="hint"></p>
+    <h3>Joueurs <span class="hint" id="roleHint"></span></h3>
+    <div id="playerList"></div>
+    <button id="btnStart">🚀 Lancer la partie</button>
+    <p id="waitTxt" class="hint">En attente du lancement par l'admin…</p>
+    <button id="btnQuit1" class="sec">Quitter</button>
+  </div>
+
+  <!-- En jeu -->
+  <div id="gameBox">
+    <div class="row">
+      <button id="btnRecenter" class="sec">🎯 Me recentrer</button>
+      <button id="btnFound" class="red">🙋 J'ai été trouvé</button>
+    </div>
+  </div>
+
+  <!-- Fin -->
+  <div id="endBox">
+    <h3>🏁 Partie terminée</h3>
+    <div id="endList"></div>
+    <button id="btnReplay">🔁 Rejouer (même groupe)</button>
+    <button id="btnQuit2" class="sec">Quitter</button>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getDatabase, ref, set, update, get, onValue, remove, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+// ⬇️⬇️⬇️ COLLE TA CONFIG FIREBASE ICI (remplace tout l'objet) ⬇️⬇️⬇️
+const firebaseConfig = {
+  apiKey: "AIzaSyDXFR5F6QpQn4gDobNO26T85P_4KszyXwY",
+  authDomain: "cache-cache-23167.firebaseapp.com",
+  // ⚠️ Vérifie cette ligne : copie l'URL affichée en haut de Firebase > Realtime Database
+  databaseURL: "https://cache-cache-23167-default-rtdb.firebaseio.com",
+  projectId: "cache-cache-23167",
+  storageBucket: "cache-cache-23167.firebasestorage.app",
+  messagingSenderId: "615661285166",
+  appId: "1:615661285166:web:0018a127d62dd1d6cbd4bf"
+};
+// ⬆️⬆️⬆️ ------------------------------------------------------- ⬆️⬆️⬆️
+
+const $ = id => document.getElementById(id);
+const show = (id, v) => { $(id).style.display = v ? "" : "none"; };
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+
+if (!firebaseConfig.databaseURL) {
+  show("configWarn", true);
+  $("btnCreate").disabled = $("btnJoin").disabled = true;
+  throw new Error("firebaseConfig manquante");
+}
+
+const db = getDatabase(initializeApp(firebaseConfig));
+
+// Heure du serveur (pour que tous les téléphones aient le même chrono)
+let offset = 0;
+onValue(ref(db, ".info/serverTimeOffset"), s => { offset = s.val() || 0; });
+const now = () => Date.now() + offset;
+
+// Indicateur de connexion : prévient si Firebase ne répond pas
+let connected = false;
+onValue(ref(db, ".info/connected"), s => { connected = !!s.val(); if (connected) show("configWarn", false); });
+setTimeout(() => {
+  if (!connected) {
+    $("configWarn").textContent = "⚠️ Impossible de joindre la base Firebase : vérifie le databaseURL et que la Realtime Database est bien créée.";
+    show("configWarn", true);
+  }
+}, 8000);
+
+// Identifiant du joueur (garde le même si on recharge la page)
+let myId = store.get("cc_id");
+if (!myId) { myId = Math.random().toString(36).slice(2, 10); store.set("cc_id", myId); }
+
+// État
+let code = null, game = null, myPos = null, prevStatus = null, adminInit = false;
+let watchId = null, lastSent = 0, lastZoneVib = 0;
+let lastRevealIdx = -1, warnedIdx = -1, revealed = {};
+
+// ---------- Carte ----------
+const map = L.map("map", { zoomControl: false }).setView([46.6, 2.4], 6);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+let zoneCircle = null, meMarker = null;
+const markers = {};
+
+navigator.geolocation?.getCurrentPosition(
+  p => { if (!myPos) map.setView([p.coords.latitude, p.coords.longitude], 15); },
+  () => {}, { enableHighAccuracy: true }
+);
+
+// ---------- Utilitaires ----------
+const players = () => Object.entries(game?.players || {}).map(([id, p]) => ({ id, ...p }));
+const me = () => game?.players?.[myId];
+const isAdmin = () => game?.admin === myId;
+const gameRef = (path = "") => ref(db, "games/" + code + (path ? "/" + path : ""));
+const vibrate = p => { try { navigator.vibrate?.(p); } catch (e) {} };
+
+function fmt(ms) {
+  ms = Math.max(0, ms);
+  const s = Math.floor(ms / 1000);
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function hhmm(t) {
+  const d = new Date(t);
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+}
+// Distance en mètres entre 2 points GPS (formule de haversine)
+function dist(a, b) {
+  const R = 6371000, toR = x => x * Math.PI / 180;
+  const dLat = toR(b.lat - a.lat), dLng = toR(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toR(a.lat)) * Math.cos(toR(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function genCode() {
+  const L_ = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  return Array.from({ length: 4 }, () => L_[Math.floor(Math.random() * L_.length)]).join("");
+}
+let flashTimer = null;
+function flash(msg, color = "#2d7ff9") {
+  const f = $("flash");
+  f.textContent = msg; f.style.background = color; f.style.display = "block";
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { f.style.display = "none"; }, 6000);
+}
+function getName() {
+  const n = $("nameIn").value.trim();
+  if (!n) { alert("Choisis un pseudo"); return null; }
+  store.set("cc_name", n);
+  return n;
+}
+
+// Empêche l'écran de s'éteindre
+async function keepAwake() {
+  try { if ("wakeLock" in navigator && document.visibilityState === "visible") await navigator.wakeLock.request("screen"); } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && code) keepAwake(); });
+
+// Supprime les parties de plus de 24 h
+async function cleanupOld() {
+  try {
+    const s = await get(ref(db, "games"));
+    const limit = now() - 24 * 3600 * 1000;
+    s.forEach(g => { const c = g.val()?.created; if (typeof c === "number" && c < limit) remove(g.ref); });
+  } catch (e) {}
+}
+
+// ---------- Accueil ----------
+$("nameIn").value = store.get("cc_name") || "";
+const urlCode = new URLSearchParams(location.search).get("code");
+if (urlCode) $("codeIn").value = urlCode.toUpperCase();
+
+$("btnCreate").onclick = async () => {
+  const name = getName(); if (!name) return;
+  await cleanupOld();
+  code = genCode();
+  await set(gameRef(), {
+    admin: myId, status: "lobby", created: serverTimestamp(),
+    radius: 500, interval: 5, duration: 60, showSeekers: true,
+    players: { [myId]: { name, role: "seeker", found: false } }
+  });
+  enterGame();
+};
+
+$("btnJoin").onclick = async () => {
+  const name = getName(); if (!name) return;
+  const c = $("codeIn").value.trim().toUpperCase();
+  if (c.length !== 4) return alert("Le code fait 4 lettres");
+  const s = await get(ref(db, "games/" + c));
+  if (!s.exists()) return alert("Partie introuvable");
+  code = c;
+  const g = s.val();
+  const role = g.players?.[myId]?.role || (g.status === "lobby" ? "hider" : "seeker");
+  await update(gameRef("players/" + myId), { name, role, found: g.players?.[myId]?.found || false });
+  enterGame();
+};
+
+const saved = store.get("cc_code");
+if (saved) {
+  show("btnResume", true);
+  $("btnResume").textContent = "↩️ Reprendre la partie " + saved;
+  $("btnResume").onclick = async () => {
+    const s = await get(ref(db, "games/" + saved));
+    if (!s.exists() || !s.val().players?.[myId]) {
+      store.set("cc_code", ""); show("btnResume", false);
+      return alert("Partie terminée ou introuvable");
+    }
+    code = saved; enterGame();
+  };
+}
+
+function enterGame() {
+  store.set("cc_code", code);
+  $("home").style.display = "none";
+  history.replaceState(null, "", "?code=" + code);
+  keepAwake();
+  startGPS();
+  onValue(gameRef(), s => { game = s.val(); render(); });
+}
+
+function quit() {
+  store.set("cc_code", "");
+  location.href = location.pathname;
+}
+$("btnQuit1").onclick = $("btnQuit2").onclick = () => { if (confirm("Quitter la partie ?")) quit(); };
+
+// ---------- GPS ----------
+function startGPS() {
+  if (watchId !== null || !navigator.geolocation) return;
+  watchId = navigator.geolocation.watchPosition(p => {
+    const first = !myPos;
+    myPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+    if (!meMarker) {
+      meMarker = L.circleMarker(myPos, { radius: 10, color: "#fff", weight: 3, fillColor: "#2d7ff9", fillOpacity: 1 })
+        .bindTooltip("Moi", { permanent: true, direction: "top", offset: [0, -10] }).addTo(map);
+    } else meMarker.setLatLng(myPos);
+    if (first) map.setView(myPos, 16);
+    // On envoie la position toutes les 3 s max
+    if (code && Date.now() - lastSent > 3000) {
+      lastSent = Date.now();
+      update(gameRef("players/" + myId), { lat: myPos.lat, lng: myPos.lng, ts: serverTimestamp() });
+    }
+    checkZone();
+  }, e => flash("📡 GPS indisponible : " + e.message, "#d33"),
+  { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+}
+
+// ---------- Lobby : actions admin ----------
+map.on("click", e => {
+  if (game?.status === "lobby" && isAdmin()) update(gameRef(), { center: { lat: e.latlng.lat, lng: e.latlng.lng } });
+});
+$("btnCenterMe").onclick = () => {
+  if (!myPos) return alert("Position GPS pas encore trouvée");
+  update(gameRef(), { center: myPos });
+  map.setView(myPos, 15);
+};
+$("radiusIn").oninput = () => {
+  $("radiusTxt").textContent = $("radiusIn").value;
+  zoneCircle?.setRadius(+$("radiusIn").value);
+};
+$("radiusIn").onchange = () => update(gameRef(), { radius: +$("radiusIn").value });
+$("intervalIn").onchange = () => update(gameRef(), { interval: Math.max(1, +$("intervalIn").value || 5) });
+$("durationIn").onchange = () => update(gameRef(), { duration: Math.max(5, +$("durationIn").value || 60) });
+$("showSeekersIn").onchange = () => update(gameRef(), { showSeekers: $("showSeekersIn").checked });
+
+// L'admin tape un joueur pour changer son rôle
+$("playerList").onclick = e => {
+  const el = e.target.closest(".player");
+  if (!el || !isAdmin() || game.status !== "lobby") return;
+  const p = game.players[el.dataset.id];
+  update(gameRef("players/" + el.dataset.id), { role: p.role === "hider" ? "seeker" : "hider" });
+};
+
+$("btnShare").onclick = async () => {
+  const url = location.origin + location.pathname + "?code=" + code;
+  try {
+    if (navigator.share) await navigator.share({ title: "Cache-cache GPS", text: "Rejoins ma partie ! Code " + code, url });
+    else { await navigator.clipboard.writeText(url); alert("Lien copié !"); }
+  } catch (e) {}
+};
+
+$("btnStart").onclick = () => {
+  if (!game.center) return alert("Place d'abord le centre de la zone (tape sur la carte)");
+  const ps = players();
+  if (!ps.some(p => p.role === "hider") || !ps.some(p => p.role === "seeker"))
+    return alert("Il faut au moins un caché et un chercheur");
+  update(gameRef(), { status: "playing", startTime: serverTimestamp(), endTime: null });
+};
+
+// ---------- En jeu ----------
+$("btnRecenter").onclick = () => { if (myPos) map.setView(myPos, 17); };
+$("btnFound").onclick = () => {
+  if (confirm("Tu confirmes avoir été trouvé ?")) update(gameRef("players/" + myId), { found: true, foundAt: serverTimestamp() });
+};
+$("btnReplay").onclick = () => {
+  const upd = { status: "lobby", startTime: null, endTime: null };
+  players().forEach(p => { upd["players/" + p.id + "/found"] = false; upd["players/" + p.id + "/foundAt"] = null; });
+  update(gameRef(), upd);
+};
+
+// ---------- Affichage ----------
+function render() {
+  if (!game) { alert("La partie n'existe plus"); quit(); return; }
+  const st = game.status;
+
+  if (st !== prevStatus) {
+    if (st === "playing") {
+      lastRevealIdx = -1; warnedIdx = -1; revealed = {};
+      if (prevStatus === "lobby") { flash("🚀 C'est parti !", "#2c4"); vibrate(400); }
+      keepAwake();
+    }
+    prevStatus = st;
+  }
+
+  $("panel").style.display = "block";
+  show("lobbyBox", st === "lobby");
+  show("gameBox", st === "playing");
+  show("endBox", st === "ended");
+  $("bar").style.display = st === "playing" ? "block" : "none";
+
+  drawZone();
+  if (st === "lobby") renderLobby();
+  if (st === "playing") show("btnFound", me()?.role === "hider" && !me()?.found);
+  if (st === "ended") renderEnd();
+  drawPlayers();
+  tick();
+}
+
+function renderLobby() {
+  $("codeTxt").textContent = code;
+  show("adminBox", isAdmin()); show("btnStart", isAdmin()); show("waitTxt", !isAdmin());
+  if (isAdmin() && !adminInit) {
+    adminInit = true;
+    $("radiusIn").value = game.radius; $("intervalIn").value = game.interval;
+    $("durationIn").value = game.duration; $("showSeekersIn").checked = !!game.showSeekers;
+  }
+  $("radiusTxt").textContent = game.radius;
+  $("paramsTxt").textContent = `Zone ${game.radius} m · révélation toutes les ${game.interval} min · ${game.duration} min de jeu`
+    + (game.center ? "" : " · ⚠️ zone pas encore placée");
+  $("roleHint").textContent = isAdmin() ? "(tape un joueur pour changer son rôle)" : "";
+  $("playerList").innerHTML = players().map(p =>
+    `<div class="player" data-id="${esc(p.id)}"><span>${esc(p.name)}${p.id === game.admin ? " 👑" : ""}${p.id === myId ? " (toi)" : ""}</span>
+     <span class="badge ${p.role === "hider" ? "hider" : ""}">${p.role === "hider" ? "🫣 caché" : "🔎 chercheur"}</span></div>`
+  ).join("");
+}
+
+function renderEnd() {
+  const hs = players().filter(p => p.role === "hider");
+  $("endList").innerHTML = hs.map(p =>
+    `<div class="player"><span>${esc(p.name)}</span><span>${
+      p.found && typeof p.foundAt === "number" ? "🔎 trouvé après " + fmt(p.foundAt - game.startTime) : "🏆 jamais trouvé !"
+    }</span></div>`
+  ).join("");
+  show("btnReplay", isAdmin());
+}
+
+function drawZone() {
+  if (!game.center) { if (zoneCircle) { map.removeLayer(zoneCircle); zoneCircle = null; } return; }
+  if (!zoneCircle) {
+    zoneCircle = L.circle(game.center, { radius: game.radius, color: "#2d7ff9", weight: 3, fillOpacity: 0.08, interactive: false }).addTo(map);
+  } else { zoneCircle.setLatLng(game.center); zoneCircle.setRadius(game.radius); }
+}
+
+function setMarker(id, ll, color, label) {
+  let m = markers[id];
+  if (!m) {
+    m = markers[id] = L.circleMarker(ll, { radius: 9, weight: 2, color: "#fff", fillOpacity: 1 })
+      .bindTooltip("", { permanent: true, direction: "top", offset: [0, -8] }).addTo(map);
+  }
+  m.setLatLng(ll); m.setStyle({ fillColor: color }); m.setTooltipContent(esc(label));
+}
+
+// Qui voit qui :
+//  - lobby / fin : tout le monde voit tout le monde
+//  - chercheur : voit les chercheurs en direct, les cachés seulement à la dernière révélation
+//  - caché : voit les autres cachés, et les chercheurs si l'option est activée
+function drawPlayers() {
+  const seen = new Set();
+  const st = game.status, myRole = me()?.role;
+  for (const p of players()) {
+    if (p.id === myId) continue;
+    const live = typeof p.lat === "number" ? p : null;
+    let pos = null, color = "#2c4", label = p.name;
+    if (st !== "playing") { pos = live; color = p.role === "hider" ? "#e04" : "#2c4"; }
+    else if (p.role === "hider" && p.found) { pos = live; color = "#777"; label += " ✕"; }
+    else if (myRole === "seeker") {
+      if (p.role === "seeker") { pos = live; color = "#2c4"; }
+      else if (revealed[p.id]) { pos = revealed[p.id]; color = "#e04"; label += " · vu à " + hhmm(revealed[p.id].t); }
+    } else {
+      if (p.role === "hider") { pos = live; color = "#a5f"; }
+      else if (game.showSeekers) { pos = live; color = "#f90"; }
+    }
+    if (!pos) continue;
+    seen.add(p.id);
+    setMarker(p.id, [pos.lat, pos.lng], color, label);
+  }
+  for (const id in markers) if (!seen.has(id)) { map.removeLayer(markers[id]); delete markers[id]; }
+}
+
+// Révélation : on photographie la position actuelle des cachés
+function doReveal(silent) {
+  for (const p of players())
+    if (p.role === "hider" && !p.found && typeof p.lat === "number") revealed[p.id] = { lat: p.lat, lng: p.lng, t: now() };
+  drawPlayers();
+  if (!silent) {
+    flash(me()?.role === "seeker" ? "📍 RÉVÉLATION ! Positions des cachés mises à jour" : "📍 RÉVÉLATION ! Les chercheurs viennent de voir ta position", "#e04");
+    vibrate([300, 100, 300, 100, 300]);
+  }
+}
+
+function checkZone() {
+  const za = $("zoneAlert");
+  if (!game || game.status !== "playing" || !game.center || !myPos) { za.style.display = "none"; return; }
+  const d = dist(myPos, game.center);
+  if (d > game.radius) {
+    za.textContent = `⚠️ HORS ZONE ! Reviens (${Math.round(d - game.radius)} m)`;
+    za.style.display = "block";
+    if (Date.now() - lastZoneVib > 10000) { lastZoneVib = Date.now(); vibrate(600); }
+  } else za.style.display = "none";
+}
+
+// Chrono, appelé chaque seconde
+function tick() {
+  checkZone();
+  if (!game || game.status !== "playing" || typeof game.startTime !== "number") return;
+  const t = now() - game.startTime;
+  const iv = game.interval * 60000;
+  const left = game.duration * 60000 - t;
+  const hs = players().filter(p => p.role === "hider");
+
+  if (left <= 0 || (hs.length && hs.every(p => p.found))) {
+    update(gameRef(), { status: "ended", endTime: serverTimestamp() });
+    return;
+  }
+
+  const idx = Math.floor(Math.max(0, t) / iv);
+  const nextIn = iv - (Math.max(0, t) % iv);
+  if (lastRevealIdx === -1) { lastRevealIdx = idx; if (idx > 0) doReveal(true); }
+  else if (idx > lastRevealIdx) { lastRevealIdx = idx; doReveal(false); }
+
+  if (me()?.role === "hider" && !me()?.found && nextIn <= 30000 && warnedIdx !== idx) {
+    warnedIdx = idx; flash("⏳ Révélation dans 30 s !", "#f90"); vibrate(200);
+  }
+
+  const role = me()?.role === "hider" ? (me()?.found ? "✕ Trouvé" : "🫣 Caché") : "🔎 Chercheur";
+  const restants = hs.filter(p => !p.found).length;
+  $("bar").innerHTML = `<div>${role} · ${restants} caché(s) restant(s) · fin dans ${fmt(left)}</div>
+    <div class="big">📍 Révélation dans ${fmt(nextIn)}</div>`;
+}
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
