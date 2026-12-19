@@ -1,0 +1,1182 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0d1326">
+<title>Cache-Cache GPS</title>
+
+<!-- ===== Polices (Google Fonts via CDN) ===== -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<!-- ===== Leaflet (carte OpenStreetMap) via CDN ===== -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  /* ===================== THÈME « CHASSE NOCTURNE / RADAR » ===================== */
+  :root{
+    --bg:#0d1326;         /* fond principal (bleu nuit) */
+    --bg2:#070b18;        /* fond profond */
+    --panel:#141b31;      /* panneaux */
+    --panel2:#1b2442;     /* champs / éléments */
+    --line:#2b3560;       /* bordures */
+    --txt:#f2f5ff;        /* texte */
+    --muted:#9aa6c7;      /* texte secondaire */
+    --accent:#5b8cff;     /* action (bleu) */
+    --accent2:#8a6cff;    /* action (violet, pour dégradés) */
+    --me:#4f8cff;         /* moi */
+    --hidden:#2fe3a3;     /* vert = caché */
+    --seeker:#ff5468;     /* corail = chercheur */
+    --warn:#ffc247;       /* ambre = révélation */
+    --danger:#ff3b4e;     /* rouge danger */
+    --ink:#061226;        /* texte foncé sur fonds vifs */
+    --safe-t:env(safe-area-inset-top,0px);
+    --safe-b:env(safe-area-inset-bottom,0px);
+    --safe-l:env(safe-area-inset-left,0px);
+    --safe-r:env(safe-area-inset-right,0px);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:var(--bg); color:var(--txt);
+    font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* Focus accessible et visible partout */
+  :focus-visible{ outline:3px solid var(--warn); outline-offset:2px; border-radius:10px; }
+
+  /* Chaque "écran" occupe tout le viewport */
+  .screen{position:fixed; inset:0; display:none; flex-direction:column;}
+  .screen.active{display:flex;}
+
+  /* Écrans "formulaire" centrés et défilables, avec fond dégradé + safe-area */
+  .form-screen{
+    padding:calc(22px + var(--safe-t)) calc(20px + var(--safe-r)) calc(28px + var(--safe-b)) calc(20px + var(--safe-l));
+    overflow-y:auto; justify-content:flex-start; gap:16px;
+    background:
+      radial-gradient(130% 80% at 50% -10%, #1a2550 0%, var(--bg) 55%, var(--bg2) 100%);
+  }
+
+  /* Décor radar de l'accueil */
+  .home-deco{position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none;}
+  .home-deco::before{
+    content:""; position:absolute; left:50%; top:118px; width:460px; height:460px;
+    transform:translateX(-50%);
+    background:
+      radial-gradient(circle, transparent 0, transparent 68px, rgba(91,140,255,.10) 69px, transparent 70px),
+      radial-gradient(circle, transparent 0, transparent 128px, rgba(91,140,255,.09) 129px, transparent 130px),
+      radial-gradient(circle, transparent 0, transparent 198px, rgba(91,140,255,.07) 199px, transparent 200px);
+  }
+  .home-deco .sweep{
+    position:absolute; left:50%; top:118px; width:460px; height:460px;
+    transform:translateX(-50%); border-radius:50%;
+    background:conic-gradient(from 0deg, transparent 0 300deg, rgba(47,227,163,.20) 355deg, rgba(47,227,163,.5) 360deg);
+    mask:radial-gradient(circle, #000 0 229px, transparent 230px);
+    -webkit-mask:radial-gradient(circle, #000 0 229px, transparent 230px);
+    animation:sweep 5s linear infinite;
+    opacity:.8;
+  }
+  @keyframes sweep{ to{ transform:translateX(-50%) rotate(360deg); } }
+  #screen-home > :not(.home-deco){ position:relative; z-index:1; }
+
+  /* Typo */
+  h1{font-family:"Fredoka",sans-serif; font-weight:700; font-size:30px; line-height:1.05; margin:4px 0 0; text-align:center; letter-spacing:-.5px;}
+  h2{font-family:"Fredoka",sans-serif; font-weight:600; font-size:18px; margin:0 0 10px; display:flex; align-items:center; gap:9px;}
+  .sub{color:var(--muted); text-align:center; margin:2px 0 4px; font-size:15px;}
+
+  /* Logo d'accueil */
+  .brand{display:flex; flex-direction:column; align-items:center; gap:10px; margin-top:6px;}
+  .brand .mark{
+    width:74px; height:74px; border-radius:24px; display:grid; place-items:center;
+    font-size:38px; line-height:1;
+    background:linear-gradient(145deg,#21305f,#141b31);
+    border:1px solid var(--line);
+    box-shadow:0 12px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .brand h1{font-size:34px;}
+  .brand h1 b{color:var(--hidden); font-weight:700;}
+  .brand h1 i{color:var(--seeker); font-style:normal;}
+
+  label{display:block; font-family:"Fredoka",sans-serif; font-weight:500; font-size:14px; color:var(--muted); margin-bottom:8px;}
+  input, select{
+    width:100%; padding:15px 16px; font-size:16px; border-radius:14px;
+    border:1.5px solid var(--line); background:var(--panel2); color:var(--txt);
+    outline:none; font-family:inherit; min-height:54px;
+    transition:border-color .15s, box-shadow .15s;
+  }
+  input::placeholder{color:#64719a;}
+  input:focus, select:focus{border-color:var(--accent); box-shadow:0 0 0 4px rgba(91,140,255,.18);}
+
+  /* Gros boutons tactiles */
+  .btn{
+    width:100%; min-height:56px; padding:16px; font-size:18px;
+    font-family:"Fredoka",sans-serif; font-weight:600; letter-spacing:.2px;
+    border:none; border-radius:16px; color:#fff; cursor:pointer; margin-top:2px;
+    background:linear-gradient(135deg,var(--accent),var(--accent2));
+    box-shadow:0 8px 22px rgba(91,140,255,.32);
+    transition:transform .08s, box-shadow .15s, opacity .15s;
+    display:inline-flex; align-items:center; justify-content:center; gap:9px;
+  }
+  .btn:active{transform:scale(.97);}
+  .btn.secondary{background:var(--panel2); color:var(--txt); border:1.5px solid var(--line); box-shadow:none;}
+  .btn.green{background:linear-gradient(135deg,#2fe3a3,#13b682); color:var(--ink); box-shadow:0 8px 22px rgba(47,227,163,.32);}
+  .btn.red{background:linear-gradient(135deg,#ff6a7a,#ff3b4e); box-shadow:0 8px 22px rgba(255,84,104,.32);}
+  .btn:disabled{opacity:.5; box-shadow:none;}
+  .btn.small{min-height:48px; font-size:15px; padding:12px 14px; border-radius:13px;}
+
+  .card{
+    background:linear-gradient(180deg, rgba(255,255,255,.03), transparent), var(--panel);
+    border:1px solid var(--line); border-radius:20px; padding:18px;
+    box-shadow:0 10px 30px rgba(0,0,0,.25);
+  }
+  .row{display:flex; gap:12px;}
+  .row > *{flex:1;}
+
+  .range-val{float:right; color:var(--warn); font-weight:600; font-family:"Fredoka",sans-serif;}
+
+  /* Slider rayon */
+  input[type=range]{-webkit-appearance:none; appearance:none; height:10px; padding:0; min-height:0; border:none;
+    background:linear-gradient(90deg,var(--accent),var(--accent2)); border-radius:999px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none; width:30px; height:30px; border-radius:50%;
+    background:#fff; border:4px solid var(--accent); box-shadow:0 2px 8px rgba(0,0,0,.4); cursor:pointer;}
+  input[type=range]::-moz-range-thumb{width:30px; height:30px; border-radius:50%;
+    background:#fff; border:4px solid var(--accent); box-shadow:0 2px 8px rgba(0,0,0,.4); cursor:pointer;}
+
+  /* Checkbox custom */
+  .check{display:flex; align-items:center; gap:12px; margin-top:14px; color:var(--txt); font-size:15px; font-family:inherit; cursor:pointer;}
+  .check input{width:26px; height:26px; min-height:0; accent-color:var(--accent); flex:0 0 auto;}
+
+  /* ===================== LOBBY ===================== */
+  .code-box{
+    text-align:center; font-family:"Fredoka",sans-serif; font-size:52px; letter-spacing:12px; font-weight:700;
+    color:var(--txt); padding:18px 10px 18px 22px; border-radius:18px; margin:2px 0;
+    background:linear-gradient(135deg,#1b2650,#131a30);
+    border:1px solid var(--line);
+    box-shadow:inset 0 2px 12px rgba(0,0,0,.4);
+    text-shadow:0 2px 10px rgba(91,140,255,.4);
+  }
+  .share-row{display:flex; gap:10px; margin-top:4px;}
+
+  .player-row{
+    display:flex; align-items:center; gap:12px; padding:12px 0;
+    border-bottom:1px solid var(--line);
+  }
+  .player-row:last-child{border-bottom:none;}
+  .player-row .name{flex:1; font-size:16px; font-weight:500; display:flex; align-items:center; gap:10px;}
+  .player-row .name::before{
+    content:""; width:34px; height:34px; border-radius:50%; flex:0 0 auto;
+    background:linear-gradient(145deg,#2a3666,#1a2242); border:1px solid var(--line);
+  }
+  .role-toggle{display:flex; gap:7px;}
+  .role-toggle button{
+    padding:10px 12px; border-radius:12px; border:1.5px solid var(--line);
+    background:var(--panel2); color:var(--muted); font-size:13px; font-weight:600;
+    font-family:"Fredoka",sans-serif; cursor:pointer; min-height:42px; transition:transform .08s;
+  }
+  .role-toggle button:active{transform:scale(.95);}
+  .role-toggle button.sel-hidden{background:var(--hidden); color:var(--ink); border-color:var(--hidden);}
+  .role-toggle button.sel-seeker{background:var(--seeker); color:#fff; border-color:var(--seeker);}
+
+  .step{display:inline-grid; place-items:center; width:26px; height:26px; border-radius:9px;
+    background:var(--accent); color:#fff; font-size:14px; font-weight:700; font-family:"Fredoka",sans-serif;}
+
+  /* ===================== ÉCRAN DE JEU ===================== */
+  #map-config, #map-game{width:100%; height:100%; background:#0b0d11;}
+  #config-map-wrap{flex:1; min-height:240px; border-radius:16px; overflow:hidden; position:relative; border:1px solid var(--line);}
+
+  .game-top{position:relative; z-index:500;}
+  /* Bandeau d'info en haut, superposé à la carte */
+  #banner{
+    background:linear-gradient(180deg,#121a30,#0f1528);
+    padding:calc(12px + var(--safe-t)) calc(16px + var(--safe-r)) 12px calc(16px + var(--safe-l));
+    display:flex; align-items:center; gap:14px;
+    box-shadow:0 6px 20px rgba(0,0,0,.55);
+    border-bottom:1px solid var(--line);
+  }
+  #banner .cd-wrap{display:flex; flex-direction:column; min-width:0;}
+  #banner .cd{
+    font-family:"Fredoka",sans-serif; font-size:46px; line-height:1; font-weight:700;
+    color:var(--warn); font-variant-numeric:tabular-nums; letter-spacing:1px;
+    text-shadow:0 2px 14px rgba(255,194,71,.35);
+  }
+  #banner .cd-label{font-size:12px; font-weight:500; color:var(--muted); margin-top:4px; text-transform:uppercase; letter-spacing:.5px;}
+  #banner .right{margin-left:auto; text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:6px;}
+  #banner .role-badge{
+    padding:6px 14px; border-radius:999px; font-size:13px; font-weight:700; font-family:"Fredoka",sans-serif;
+  }
+  #banner #game-left{font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums;}
+  .role-badge.hidden{background:var(--hidden); color:var(--ink);}
+  .role-badge.seeker{background:var(--seeker); color:#fff;}
+
+  /* Bandeau "révélation" flash */
+  #reveal-flash{
+    position:fixed; top:0; left:0; right:0; z-index:900;
+    padding:calc(16px + var(--safe-t)) 16px 16px;
+    background:linear-gradient(135deg,#ffd166,#ffb020);
+    color:#2a1d00; text-align:center;
+    font-family:"Fredoka",sans-serif; font-weight:700; font-size:18px;
+    transform:translateY(-130%); transition:transform .35s cubic-bezier(.2,.9,.3,1.2);
+    box-shadow:0 10px 30px rgba(255,176,32,.5);
+  }
+  #reveal-flash.show{transform:translateY(0); animation:revealpulse 1.1s ease-in-out 2;}
+  @keyframes revealpulse{50%{filter:brightness(1.12);}}
+
+  /* Bandeau "hors zone" */
+  #zone-alert{
+    position:fixed; bottom:calc(92px + var(--safe-b)); left:12px; right:12px; z-index:900;
+    background:linear-gradient(135deg,#ff5468,#ff3b4e); color:#fff; text-align:center;
+    padding:14px; border-radius:16px; font-weight:700; font-family:"Fredoka",sans-serif; display:none;
+    box-shadow:0 8px 26px rgba(255,59,78,.5);
+    animation:zonepulse 1.2s ease-in-out infinite;
+  }
+  @keyframes zonepulse{50%{transform:scale(1.02); box-shadow:0 10px 32px rgba(255,59,78,.7);}}
+
+  /* Barre d'actions bas d'écran */
+  .game-bottom{
+    position:relative; z-index:500; display:flex; gap:12px;
+    padding:12px calc(12px + var(--safe-r)) calc(12px + var(--safe-b)) calc(12px + var(--safe-l));
+    background:linear-gradient(0deg,#0f1528,transparent);
+  }
+  .game-bottom .btn{margin:0;}
+  .game-bottom .icon-btn{flex:0 0 auto; width:56px; min-height:56px; font-size:22px; padding:0;}
+
+  .map-flex{flex:1; position:relative;}
+
+  /* Toast "garde l'app ouverte" / infos */
+  #toast{
+    position:fixed; bottom:calc(16px + var(--safe-b)); left:50%; transform:translateX(-50%);
+    background:rgba(6,12,24,.94); color:#fff; padding:13px 18px; border-radius:16px;
+    font-size:14px; z-index:1000; display:none; max-width:90%; text-align:center;
+    border:1px solid var(--line); box-shadow:0 10px 30px rgba(0,0,0,.5);
+  }
+
+  .legend{font-size:12px; color:var(--muted); display:flex; gap:14px; flex-wrap:wrap;
+    padding:8px calc(14px + var(--safe-r)) 8px calc(14px + var(--safe-l)); background:#0f1528; border-bottom:1px solid var(--line);}
+  .legend span{display:inline-flex; align-items:center;}
+  .legend i{display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px;}
+
+  /* Infobulles des marqueurs (Leaflet) */
+  .mk-tip.leaflet-tooltip{
+    background:rgba(10,16,34,.92); color:#fff; border:1px solid var(--line);
+    border-radius:10px; font-family:"Fredoka",sans-serif; font-weight:500; font-size:12px;
+    padding:3px 9px; box-shadow:0 4px 14px rgba(0,0,0,.5); white-space:nowrap;
+  }
+  .mk-tip.leaflet-tooltip-top::before{border-top-color:var(--line);}
+  .leaflet-control-attribution{background:rgba(10,16,34,.7)!important; color:#8b93a5!important;}
+  .leaflet-control-attribution a{color:#9aa6c7!important;}
+
+  /* ===================== RÉCAP ===================== */
+  #screen-recap{background:radial-gradient(130% 80% at 50% -10%, #20305f 0%, var(--bg) 55%, var(--bg2) 100%);}
+  .recap-hero{font-size:52px; text-align:center; line-height:1; margin-top:6px;}
+  .recap-row{display:flex; align-items:center; gap:12px; padding:13px 0; border-bottom:1px solid var(--line);}
+  .recap-row:last-child{border-bottom:none;}
+  .recap-row .tag{padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; font-family:"Fredoka",sans-serif;}
+  .tag.found{background:var(--seeker); color:#fff;}
+  .tag.safe{background:var(--hidden); color:var(--ink);}
+  .role-badge{padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; font-family:"Fredoka",sans-serif;}
+  .role-badge.seeker{background:var(--seeker); color:#fff;}
+  .role-badge.hidden{background:var(--hidden); color:var(--ink);}
+
+  .hint{font-size:13px; color:var(--muted); text-align:center; line-height:1.4;}
+  .hint.left{text-align:left;}
+
+  /* Respect de prefers-reduced-motion */
+  @media (prefers-reduced-motion: reduce){
+    *, *::before, *::after{animation-duration:.001ms!important; animation-iteration-count:1!important; transition-duration:.001ms!important;}
+    .home-deco .sweep{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============================================================= -->
+<!-- ÉCRAN 1 : ACCUEIL                                             -->
+<!-- ============================================================= -->
+<section id="screen-home" class="screen form-screen active">
+  <div class="home-deco" aria-hidden="true"><div class="sweep"></div></div>
+
+  <div class="brand">
+    <div class="mark" aria-hidden="true">🛰️</div>
+    <h1>Cache-<b>Cache</b> <i>GPS</i></h1>
+  </div>
+  <p class="sub">La traque géante entre potes, en vrai, dehors.</p>
+
+  <div class="card">
+    <label for="pseudo">Ton pseudo</label>
+    <input id="pseudo" placeholder="Ex : Léa" maxlength="14" autocomplete="off">
+  </div>
+
+  <button class="btn" id="btn-create">🎯 Créer une partie</button>
+
+  <div class="card">
+    <label for="join-code">Rejoindre avec un code</label>
+    <input id="join-code" placeholder="ABCD" maxlength="4" autocomplete="off"
+           inputmode="latin" aria-label="Code de la partie à 4 lettres"
+           style="text-transform:uppercase; letter-spacing:10px; text-align:center; font-size:26px; font-family:'Fredoka',sans-serif; font-weight:600;">
+    <button class="btn secondary" id="btn-join" style="margin-top:12px;">Rejoindre la partie</button>
+  </div>
+
+  <p class="hint">📍 Autorise la géolocalisation quand le navigateur te le demande.</p>
+</section>
+
+<!-- ============================================================= -->
+<!-- ÉCRAN 2 : LOBBY + CONFIGURATION (admin)                       -->
+<!-- ============================================================= -->
+<section id="screen-lobby" class="screen form-screen">
+  <h1>Salle d'attente</h1>
+  <p class="sub">Partage ce code pour que tes potes rejoignent 👇</p>
+  <div class="code-box" id="lobby-code">----</div>
+  <div class="share-row">
+    <button class="btn small secondary" id="btn-copy-code">📋 Copier</button>
+    <button class="btn small secondary" id="btn-share-code">📤 Partager</button>
+  </div>
+
+  <!-- Bloc config visible uniquement par l'admin -->
+  <div id="admin-config" style="display:flex; flex-direction:column; gap:16px;">
+    <div class="card">
+      <h2><span class="step">1</span> Zone de jeu</h2>
+      <p class="hint left" style="margin:0 0 10px;">Tape sur la carte pour placer le centre de la zone.</p>
+      <div id="config-map-wrap"><div id="map-config"></div></div>
+      <label style="margin-top:14px;">Rayon <span class="range-val" id="radius-val">500 m</span></label>
+      <input type="range" id="radius" min="100" max="2000" step="50" value="500" aria-label="Rayon de la zone en mètres">
+    </div>
+
+    <div class="card">
+      <h2><span class="step">2</span> Réglages</h2>
+      <div class="row">
+        <div>
+          <label for="interval">Révélation (min)</label>
+          <input type="number" id="interval" value="5" min="1" max="60">
+        </div>
+        <div>
+          <label for="duration">Durée partie (min)</label>
+          <input type="number" id="duration" value="60" min="5" max="240">
+        </div>
+      </div>
+      <label class="check" for="seekers-visible">
+        <input type="checkbox" id="seekers-visible" checked>
+        Les cachés voient les chercheurs en permanence
+      </label>
+    </div>
+
+    <div class="card">
+      <h2><span class="step">3</span> Rôles des joueurs</h2>
+      <div id="player-list"></div>
+    </div>
+
+    <button class="btn green" id="btn-start">🚀 Lancer la partie</button>
+  </div>
+
+  <!-- Vue simplifiée pour les joueurs non-admin -->
+  <div id="guest-wait" class="card" style="display:none;">
+    <h2>👥 Joueurs connectés</h2>
+    <div id="guest-player-list"></div>
+    <p class="hint" style="margin-top:16px;">⏳ En attente du lancement par l'organisateur…</p>
+  </div>
+
+  <button class="btn secondary" id="btn-leave">Quitter</button>
+</section>
+
+<!-- ============================================================= -->
+<!-- ÉCRAN 3 : JEU                                                 -->
+<!-- ============================================================= -->
+<section id="screen-game" class="screen">
+  <div id="reveal-flash" role="alert" aria-live="assertive">📍 Révélation des cachés !</div>
+
+  <div class="game-top">
+    <div id="banner">
+      <div class="cd-wrap">
+        <div class="cd" id="countdown">--:--</div>
+        <small class="cd-label" id="countdown-label">Prochaine révélation</small>
+      </div>
+      <div class="right">
+        <span class="role-badge" id="my-role">...</span>
+        <div id="game-left">Temps : --:--</div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--me)"></i>Moi</span>
+      <span><i style="background:var(--hidden)"></i>Cachés</span>
+      <span><i style="background:var(--seeker)"></i>Chercheurs</span>
+      <span><i style="background:#888"></i>Dernière révélation</span>
+    </div>
+  </div>
+
+  <div class="map-flex"><div id="map-game"></div></div>
+
+  <div id="zone-alert" role="alert" aria-live="assertive">⚠️ Tu es sorti de la zone de jeu !</div>
+
+  <div class="game-bottom">
+    <button class="btn red" id="btn-found" style="display:none;">🙋 J'ai été trouvé</button>
+    <button class="btn secondary icon-btn" id="btn-recenter" aria-label="Recentrer la carte sur moi">🎯</button>
+    <button class="btn secondary icon-btn" id="btn-quit-game" aria-label="Quitter la partie">✖</button>
+  </div>
+</section>
+
+<!-- ============================================================= -->
+<!-- ÉCRAN 4 : RÉCAP                                               -->
+<!-- ============================================================= -->
+<section id="screen-recap" class="screen form-screen">
+  <div class="recap-hero" id="recap-hero" aria-hidden="true">🏁</div>
+  <h1 id="recap-title">Fin de partie</h1>
+  <p class="sub" id="recap-sub"></p>
+  <div class="card"><div id="recap-list"></div></div>
+  <button class="btn" id="btn-home">Retour à l'accueil</button>
+</section>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<!-- ============================================================= -->
+<!-- SCRIPT PRINCIPAL (module ES pour Firebase v10)                -->
+<!-- ============================================================= -->
+<script type="module">
+  // ===== Firebase SDK v10 modulaire via gstatic =====
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import {
+    getDatabase, ref, set, update, get, onValue, remove,
+    onDisconnect, serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+  /* =====================================================================
+     👉 REMPLIS CET OBJET avec les infos de ton projet Firebase.
+     (Console Firebase > Paramètres du projet > tes applications Web)
+     N'oublie pas d'activer la "Realtime Database" et de régler ses règles.
+  ===================================================================== */
+  const firebaseConfig = {
+    apiKey: "AIzaSyDXFR5F6QpQn4gDobNO26T85P_4KszyXwY",
+    authDomain: "cache-cache-23167.firebaseapp.com",
+    // ⚠️ databaseURL OBLIGATOIRE pour la Realtime Database.
+    // Vérifie l'URL exacte dans la console (Build > Realtime Database) :
+    // elle peut être en region europe (…-rtdb.europe-west1.firebasedatabase.app).
+    databaseURL: "https://cache-cache-23167-default-rtdb.firebaseio.com",
+    projectId: "cache-cache-23167",
+    storageBucket: "cache-cache-23167.firebasestorage.app",
+    messagingSenderId: "615661285166",
+    appId: "1:615661285166:web:0018a127d62dd1d6cbd4bf",
+    measurementId: "G-9ZMR9Y9BJB"
+  };
+
+  // Initialisation Firebase (protégée : si config vide, on prévient)
+  let db = null;
+  try {
+    const app = initializeApp(firebaseConfig);
+    db = getDatabase(app);
+  } catch (e) {
+    alert("⚠️ Configure l'objet firebaseConfig en haut du <script> pour que le jeu fonctionne.");
+  }
+
+  /* =====================================================================
+     ÉTAT GLOBAL de l'application
+  ===================================================================== */
+  const state = {
+    playerId: "p_" + Math.random().toString(36).slice(2, 10), // id unique local
+    name: "",
+    code: null,         // code de la partie (4 lettres)
+    isHost: false,      // suis-je l'organisateur ?
+    game: null,         // dernier snapshot complet de games/{code}
+    role: null,         // 'hidden' | 'seeker'
+    serverOffset: 0,    // décalage horloge locale <-> serveur Firebase
+    unsub: null,        // fonction de désabonnement du listener de partie
+    watchId: null,      // id de navigator.geolocation.watchPosition
+    wakeLock: null,     // verrou d'écran
+    gameLoop: null,     // setInterval de la boucle de jeu
+    lastRevealIndex: -1,// dernier index de révélation déjà traité
+    revealed: {},       // positions révélées des cachés {id:{lat,lng,t}}
+    markers: {},        // marqueurs Leaflet par joueur
+    map: null,          // carte de l'écran de jeu
+    configMap: null,    // carte de l'écran config
+    configCenter: null, // {lat,lng} choisi par l'admin
+    configCircle: null, // cercle Leaflet de la zone (config)
+    configMarker: null, // marqueur centre (config)
+    centered: false,    // a-t-on déjà centré la carte de jeu sur moi ?
+    ended: false
+  };
+
+  /* =====================================================================
+     UTILITAIRES
+  ===================================================================== */
+  const $ = (id) => document.getElementById(id);
+
+  // Affiche un écran (et masque les autres)
+  function showScreen(id){
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+    $(id).classList.add("active");
+  }
+
+  // Petit toast temporaire en bas de l'écran
+  let toastTimer = null;
+  function toast(msg, ms = 3000){
+    const t = $("toast");
+    t.textContent = msg; t.style.display = "block";
+    clearTimeout(toastTimer);
+    if (ms) toastTimer = setTimeout(() => t.style.display = "none", ms);
+  }
+
+  // Heure "serveur" estimée = heure locale + décalage mesuré sur Firebase.
+  // Cela garantit que tous les téléphones calculent le même timing.
+  const serverNow = () => Date.now() + state.serverOffset;
+
+  // Supprime toutes les parties créées il y a plus de 24h (ménage automatique)
+  async function cleanupOldGames(){
+    try {
+      const snap = await get(ref(db, "games"));
+      if (!snap.exists()) return;
+      const DAY = 24 * 60 * 60 * 1000;
+      const now = serverNow();
+      const games = snap.val();
+      const jobs = [];
+      for (const [code, g] of Object.entries(games)){
+        // createdAt est une date serveur (ms). Si absente, on ignore par prudence.
+        if (g.createdAt && (now - g.createdAt) > DAY){
+          jobs.push(remove(ref(db, "games/" + code)));
+        }
+      }
+      await Promise.all(jobs);
+    } catch(e){ /* le ménage ne doit jamais bloquer la création */ }
+  }
+
+  // Génère un code à 4 lettres (A-Z)
+  function makeCode(){
+    const A = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // sans I/O ambigus
+    let c = "";
+    for (let i = 0; i < 4; i++) c += A[Math.floor(Math.random() * A.length)];
+    return c;
+  }
+
+  // Formate des millisecondes en M:SS
+  function fmt(ms){
+    if (ms < 0) ms = 0;
+    const s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  // Distance haversine entre deux points GPS, en mètres
+  function haversine(lat1, lon1, lat2, lon2){
+    const R = 6371000; // rayon Terre (m)
+    const toRad = d => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat/2)**2 +
+              Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  /* =====================================================================
+     DÉCALAGE HORAIRE SERVEUR
+     On lit la valeur spéciale ".info/serverTimeOffset" de Firebase.
+  ===================================================================== */
+  if (db){
+    onValue(ref(db, ".info/serverTimeOffset"), snap => {
+      state.serverOffset = snap.val() || 0;
+    });
+  }
+
+  /* =====================================================================
+     ÉCRAN D'ACCUEIL : créer / rejoindre
+  ===================================================================== */
+  $("btn-create").addEventListener("click", async () => {
+    const name = $("pseudo").value.trim();
+    if (!name) return toast("Entre un pseudo d'abord.");
+    if (!db) return;
+    state.name = name;
+    state.isHost = true;
+
+    // Nettoyage : on supprime les parties de plus de 24h avant d'en créer une nouvelle
+    await cleanupOldGames();
+
+    // On crée une partie avec un code unique
+    let code = makeCode();
+    state.code = code;
+
+    // Structure initiale de la partie dans Firebase
+    await set(ref(db, "games/" + code), {
+      status: "lobby",
+      host: state.playerId,
+      createdAt: serverTimestamp(),
+      config: {
+        center: null,
+        radius: 500,
+        interval: 5,
+        duration: 60,
+        seekersVisible: true
+      }
+    });
+
+    await joinGame(code, name);
+    showScreen("screen-lobby");
+  });
+
+  $("btn-join").addEventListener("click", async () => {
+    const name = $("pseudo").value.trim();
+    const code = $("join-code").value.trim().toUpperCase();
+    if (!name) return toast("Entre un pseudo d'abord.");
+    if (code.length !== 4) return toast("Le code fait 4 lettres.");
+    if (!db) return;
+
+    // Vérifie que la partie existe
+    const snap = await get(ref(db, "games/" + code));
+    if (!snap.exists()) return toast("Partie introuvable.");
+    if (snap.val().status === "finished") return toast("Cette partie est terminée.");
+
+    state.name = name;
+    state.isHost = false;
+    state.code = code;
+    await joinGame(code, name);
+    showScreen("screen-lobby");
+  });
+
+  // Inscrit le joueur dans la partie + branche le listener global
+  async function joinGame(code, name){
+    const pRef = ref(db, `games/${code}/players/${state.playerId}`);
+    await set(pRef, {
+      name,
+      role: state.isHost ? "seeker" : "hidden", // rôle par défaut (modifiable par l'admin)
+      status: "active",
+      lat: null, lng: null, accuracy: null, lastUpdate: null
+    });
+    // Si le joueur se déconnecte, on le retire automatiquement du lobby
+    onDisconnect(pRef).remove();
+
+    // Abonnement temps réel à toute la partie
+    if (state.unsub) state.unsub();
+    state.unsub = onValue(ref(db, "games/" + code), snap => {
+      state.game = snap.val();
+      onGameUpdate();
+    });
+  }
+
+  /* =====================================================================
+     RÉACTION À CHAQUE MISE À JOUR DE LA PARTIE
+  ===================================================================== */
+  function onGameUpdate(){
+    const g = state.game;
+    if (!g){ // partie supprimée
+      toast("La partie a été fermée.");
+      cleanupAndGoHome();
+      return;
+    }
+
+    // Mon rôle (peut avoir été changé par l'admin)
+    const me = g.players && g.players[state.playerId];
+    if (me) state.role = me.role;
+
+    // Routage selon le statut de la partie
+    if (g.status === "lobby")      renderLobby();
+    else if (g.status === "running") enterGame();
+    else if (g.status === "finished") showRecap();
+  }
+
+  /* =====================================================================
+     LOBBY : affichage du code, de la liste, et config admin
+  ===================================================================== */
+  function renderLobby(){
+    const g = state.game;
+    $("lobby-code").textContent = state.code;
+    showScreen("screen-lobby"); // au cas où
+
+    const players = g.players || {};
+
+    if (state.isHost){
+      $("admin-config").style.display = "";
+      $("guest-wait").style.display = "none";
+
+      // Initialise la carte de config (une seule fois)
+      initConfigMap();
+
+      // Reflète dans l'UI les valeurs stockées (utile si rechargement)
+      const c = g.config || {};
+      if (c.center && !state.configCenter){
+        state.configCenter = c.center;
+        placeConfigCircle(c.center.lat, c.center.lng, c.radius || 500);
+      }
+
+      // Liste des joueurs avec boutons de rôle
+      const list = $("player-list");
+      list.innerHTML = "";
+      Object.entries(players).forEach(([id, p]) => {
+        const row = document.createElement("div");
+        row.className = "player-row";
+        row.innerHTML = `
+          <span class="name">${escapeHtml(p.name)}${id === state.playerId ? " (toi)" : ""}</span>
+          <div class="role-toggle">
+            <button data-id="${id}" data-role="hidden" class="${p.role==='hidden'?'sel-hidden':''}">Caché</button>
+            <button data-id="${id}" data-role="seeker" class="${p.role==='seeker'?'sel-seeker':''}">Chercheur</button>
+          </div>`;
+        list.appendChild(row);
+      });
+      // Clic sur un bouton de rôle -> met à jour Firebase
+      list.querySelectorAll("button").forEach(b => {
+        b.addEventListener("click", () => {
+          update(ref(db, `games/${state.code}/players/${b.dataset.id}`), { role: b.dataset.role });
+        });
+      });
+
+    } else {
+      // Vue invité : liste simple + attente
+      $("admin-config").style.display = "none";
+      $("guest-wait").style.display = "";
+      const gl = $("guest-player-list");
+      gl.innerHTML = "";
+      Object.entries(players).forEach(([id, p]) => {
+        const row = document.createElement("div");
+        row.className = "player-row";
+        row.innerHTML = `<span class="name">${escapeHtml(p.name)}${id===state.playerId?" (toi)":""}</span>
+          <span class="role-badge ${p.role}">${p.role==='hidden'?'Caché':'Chercheur'}</span>`;
+        gl.appendChild(row);
+      });
+    }
+  }
+
+  function escapeHtml(s){
+    return (s||"").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  /* =====================================================================
+     CARTE DE CONFIGURATION (admin place le centre + rayon)
+  ===================================================================== */
+  function initConfigMap(){
+    if (state.configMap) { setTimeout(() => state.configMap.invalidateSize(), 100); return; }
+
+    const map = L.map("map-config", { zoomControl:true });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: "© OpenStreetMap"
+    }).addTo(map);
+    state.configMap = map;
+
+    // Vue initiale : position actuelle si possible, sinon France
+    map.setView([46.6, 2.4], 6);
+    navigator.geolocation?.getCurrentPosition(
+      pos => map.setView([pos.coords.latitude, pos.coords.longitude], 15),
+      () => {}, { enableHighAccuracy:true }
+    );
+
+    // Tap sur la carte = placer le centre de la zone
+    map.on("click", e => {
+      state.configCenter = { lat: e.latlng.lat, lng: e.latlng.lng };
+      const r = parseInt($("radius").value, 10);
+      placeConfigCircle(e.latlng.lat, e.latlng.lng, r);
+      // Sauvegarde dans Firebase
+      update(ref(db, `games/${state.code}/config`), { center: state.configCenter, radius: r });
+    });
+
+    // Corrige la taille après affichage
+    setTimeout(() => map.invalidateSize(), 200);
+  }
+
+  // Dessine/mets à jour le cercle de zone sur la carte de config
+  function placeConfigCircle(lat, lng, radius){
+    const map = state.configMap;
+    if (!map) return;
+    if (state.configCircle) map.removeLayer(state.configCircle);
+    if (state.configMarker) map.removeLayer(state.configMarker);
+    state.configCircle = L.circle([lat, lng], {
+      radius, color:"#5b8cff", fillColor:"#5b8cff", fillOpacity:.15
+    }).addTo(map);
+    state.configMarker = L.circleMarker([lat, lng], {
+      radius:6, color:"#fff", fillColor:"#5b8cff", fillOpacity:1
+    }).addTo(map);
+  }
+
+  // Slider rayon
+  $("radius").addEventListener("input", e => {
+    const r = parseInt(e.target.value, 10);
+    $("radius-val").textContent = r + " m";
+    if (state.configCenter){
+      placeConfigCircle(state.configCenter.lat, state.configCenter.lng, r);
+      update(ref(db, `games/${state.code}/config`), { radius: r });
+    }
+  });
+
+  /* =====================================================================
+     LANCEMENT DE LA PARTIE (admin)
+  ===================================================================== */
+  $("btn-start").addEventListener("click", async () => {
+    if (!state.configCenter) return toast("Place d'abord le centre de la zone sur la carte.");
+    const interval = Math.max(1, parseInt($("interval").value, 10) || 5);
+    const duration = Math.max(1, parseInt($("duration").value, 10) || 60);
+    const seekersVisible = $("seekers-visible").checked;
+
+    // Vérifie qu'il y a au moins un caché et un chercheur
+    const players = state.game.players || {};
+    const roles = Object.values(players).map(p => p.role);
+    if (!roles.includes("hidden") || !roles.includes("seeker"))
+      return toast("Il faut au moins 1 caché et 1 chercheur.");
+
+    // On écrit la config finale + startTime (heure serveur = référence commune)
+    await update(ref(db, `games/${state.code}`), {
+      status: "running",
+      startTime: serverTimestamp(),
+      config: {
+        center: state.configCenter,
+        radius: parseInt($("radius").value, 10),
+        interval, duration, seekersVisible
+      }
+    });
+    // Les autres joueurs basculeront via le listener onValue.
+  });
+
+  /* =====================================================================
+     ENTRÉE EN JEU
+  ===================================================================== */
+  function enterGame(){
+    showScreen("screen-game");
+    initGameMap();
+    startGeolocation();
+    requestWakeLock();
+    startGameLoop();
+
+    // Badge de rôle
+    const badge = $("my-role");
+    const isHidden = state.role === "hidden";
+    badge.textContent = isHidden ? "Caché" : "Chercheur";
+    badge.className = "role-badge " + (isHidden ? "hidden" : "seeker");
+
+    // Bouton "J'ai été trouvé" seulement pour les cachés actifs
+    const me = state.game.players[state.playerId];
+    $("btn-found").style.display = (isHidden && me.status === "active") ? "" : "none";
+
+    toast("📱 Garde l'app ouverte et l'écran allumé pour partager ta position.", 6000);
+
+    // À chaque update Firebase pendant le jeu, on redessine
+    renderGameMarkers();
+    checkEndConditions();
+  }
+
+  function initGameMap(){
+    if (state.map){ setTimeout(() => state.map.invalidateSize(), 100); return; }
+    const map = L.map("map-game", { zoomControl:false });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom:19, attribution:"© OSM"
+    }).addTo(map);
+    state.map = map;
+
+    // Cercle de la zone de jeu
+    const c = state.game.config;
+    if (c.center){
+      L.circle([c.center.lat, c.center.lng], {
+        radius: c.radius, color:"#5b8cff", fillColor:"#5b8cff", fillOpacity:.08, dashArray:"6"
+      }).addTo(map);
+      map.setView([c.center.lat, c.center.lng], 15);
+    }
+    setTimeout(() => map.invalidateSize(), 200);
+  }
+
+  /* =====================================================================
+     GÉOLOCALISATION : on envoie sa position en continu vers Firebase
+  ===================================================================== */
+  function startGeolocation(){
+    if (state.watchId != null) return;
+    if (!navigator.geolocation) return toast("Géolocalisation non disponible.");
+
+    state.watchId = navigator.geolocation.watchPosition(
+      pos => {
+        const { latitude:lat, longitude:lng, accuracy } = pos.coords;
+        // Mise à jour de MA position dans Firebase
+        update(ref(db, `games/${state.code}/players/${state.playerId}`), {
+          lat, lng, accuracy, lastUpdate: serverNow()
+        });
+        // Vérifie si je suis sorti de la zone
+        checkZone(lat, lng);
+      },
+      err => toast("Erreur GPS : " + err.message, 4000),
+      { enableHighAccuracy:true, maximumAge:2000, timeout:15000 }
+    );
+  }
+
+  // Alerte rouge si hors zone
+  function checkZone(lat, lng){
+    const c = state.game.config;
+    if (!c || !c.center) return;
+    const d = haversine(lat, lng, c.center.lat, c.center.lng);
+    const out = d > c.radius;
+    $("zone-alert").style.display = out ? "block" : "none";
+    if (out){
+      $("zone-alert").textContent = `⚠️ Hors zone (${Math.round(d - c.radius)} m dehors) !`;
+      navigator.vibrate?.(200);
+    }
+  }
+
+  /* =====================================================================
+     WAKE LOCK : empêche l'écran de s'éteindre (sinon le GPS s'arrête)
+  ===================================================================== */
+  async function requestWakeLock(){
+    if (!("wakeLock" in navigator)) return;
+    try {
+      state.wakeLock = await navigator.wakeLock.request("screen");
+    } catch(e){ /* ignoré (geste utilisateur requis sur certains navigateurs) */ }
+  }
+  // Ré-acquiert le verrou quand on revient sur l'app
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && $("screen-game").classList.contains("active"))
+      requestWakeLock();
+  });
+
+  /* =====================================================================
+     BOUCLE DE JEU : compte à rebours, révélations, fin de partie
+     Tout est calculé à partir de startTime (serveur), identique partout.
+  ===================================================================== */
+  function startGameLoop(){
+    if (state.gameLoop) return;
+    state.lastRevealIndex = -1;
+    state.gameLoop = setInterval(tick, 1000);
+    tick();
+  }
+
+  function tick(){
+    const g = state.game;
+    if (!g || g.status !== "running") return;
+    const c = g.config;
+    const start = g.startTime;
+    if (!start) return;
+
+    const now = serverNow();
+    const elapsed = now - start;
+    const intervalMs = c.interval * 60000;
+    const durationMs = c.duration * 60000;
+
+    // ---- Compte à rebours jusqu'à la fin de partie ----
+    const left = durationMs - elapsed;
+    $("game-left").textContent = "Temps : " + fmt(left);
+
+    // ---- Index de révélation courant (0 = pas encore révélé) ----
+    const revealIndex = Math.floor(elapsed / intervalMs);
+    const nextRevealAt = start + (revealIndex + 1) * intervalMs;
+    $("countdown").textContent = fmt(nextRevealAt - now);
+    $("countdown-label").textContent = (state.role === "seeker")
+      ? "Prochaine révélation" : "Tu seras révélé dans";
+
+    // ---- Nouvelle révélation ? ----
+    if (revealIndex >= 1 && revealIndex > state.lastRevealIndex){
+      state.lastRevealIndex = revealIndex;
+      doReveal(now);
+    }
+
+    // ---- Fin de partie par le temps (seul l'hôte écrit le statut) ----
+    if (left <= 0 && state.isHost && g.status === "running"){
+      update(ref(db, `games/${state.code}`), { status:"finished", endReason:"time" });
+    }
+
+    renderGameMarkers();
+  }
+
+  // Au moment d'une révélation : on fige les positions actuelles des cachés
+  function doReveal(now){
+    const players = state.game.players || {};
+    Object.entries(players).forEach(([id, p]) => {
+      if (p.role === "hidden" && p.status === "active" && p.lat != null){
+        state.revealed[id] = { lat:p.lat, lng:p.lng, t:now };
+      }
+    });
+    // Effet visuel + vibration + bandeau
+    const flash = $("reveal-flash");
+    flash.classList.add("show");
+    navigator.vibrate?.([300,120,300]);
+    setTimeout(() => flash.classList.remove("show"), 2500);
+    toast("📍 Position des cachés mise à jour !", 3000);
+  }
+
+  /* =====================================================================
+     AFFICHAGE DES MARQUEURS sur la carte de jeu
+     Règles :
+       - Moi : toujours (bleu)
+       - Caché : voit chercheurs en direct (si activé) + autres cachés (équipe)
+       - Chercheur : voit les cachés UNIQUEMENT via les révélations (gris + heure)
+                     et voit les autres chercheurs (équipe) en direct
+  ===================================================================== */
+  function renderGameMarkers(){
+    const g = state.game; if (!g || !state.map) return;
+    const players = g.players || {};
+    const iAmHidden = state.role === "hidden";
+    const seen = new Set();
+
+    Object.entries(players).forEach(([id, p]) => {
+      const isMe = id === state.playerId;
+
+      // Détermine s'il faut afficher ce joueur, à quelle position, et sa couleur
+      let show = false, lat = p.lat, lng = p.lng, color = "#888", label = p.name, ghost = false;
+
+      if (isMe){
+        show = p.lat != null; color = "#4f8cff"; label = "Moi";
+      }
+      else if (p.role === "seeker"){
+        // Les chercheurs sont visibles en direct pour les cachés (si option) et entre eux
+        if ((iAmHidden && g.config.seekersVisible) || (!iAmHidden)){
+          show = p.lat != null; color = "#ff5468";
+        }
+      }
+      else if (p.role === "hidden"){
+        if (iAmHidden){
+          // Un caché voit ses coéquipiers cachés en direct
+          show = p.lat != null; color = "#2fe3a3";
+          if (p.status === "found"){ color = "#555"; label += " (trouvé)"; }
+        } else {
+          // Un chercheur ne voit un caché qu'à la dernière révélation
+          const rv = state.revealed[id];
+          if (rv){
+            show = true; lat = rv.lat; lng = rv.lng; color = "#888"; ghost = true;
+            const d = new Date(rv.t);
+            label += ` • ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+          }
+          if (p.status === "found"){ label += " ✔"; }
+        }
+      }
+
+      if (show && lat != null){
+        seen.add(id);
+        placeMarker(id, lat, lng, color, label, ghost, isMe);
+        if (isMe && !state.centered){ state.map.setView([lat,lng], 16); state.centered = true; }
+      }
+    });
+
+    // Supprime les marqueurs des joueurs qui ne doivent plus apparaître
+    Object.keys(state.markers).forEach(id => {
+      if (!seen.has(id)){ state.map.removeLayer(state.markers[id]); delete state.markers[id]; }
+    });
+  }
+
+  function placeMarker(id, lat, lng, color, label, ghost, isMe){
+    const opacity = ghost ? 0.6 : 1;
+    if (state.markers[id]){
+      state.markers[id].setLatLng([lat,lng]).setStyle({ color, fillColor:color, fillOpacity:opacity });
+    } else {
+      const m = L.circleMarker([lat,lng], {
+        radius: isMe ? 9 : 8, color, fillColor:color, fillOpacity:opacity, weight:3
+      }).addTo(state.map);
+      m.bindTooltip(label, { permanent:true, direction:"top", offset:[0,-6], className:"mk-tip" });
+      state.markers[id] = m;
+    }
+    state.markers[id].setTooltipContent(label);
+  }
+
+  /* =====================================================================
+     BOUTON "J'AI ÉTÉ TROUVÉ"
+  ===================================================================== */
+  $("btn-found").addEventListener("click", () => {
+    update(ref(db, `games/${state.code}/players/${state.playerId}`), { status:"found" });
+    $("btn-found").style.display = "none";
+    toast("Tu es éliminé 😅. Tu peux rester spectateur.");
+  });
+
+  /* =====================================================================
+     CONDITIONS DE FIN : tous les cachés trouvés
+  ===================================================================== */
+  function checkEndConditions(){
+    const g = state.game;
+    if (!g || g.status !== "running") return;
+    const players = g.players || {};
+    const hidden = Object.values(players).filter(p => p.role === "hidden");
+    const allFound = hidden.length > 0 && hidden.every(p => p.status === "found");
+    if (allFound && state.isHost){
+      update(ref(db, `games/${state.code}`), { status:"finished", endReason:"caught" });
+    }
+  }
+
+  /* =====================================================================
+     ÉCRAN RÉCAP
+  ===================================================================== */
+  function showRecap(){
+    stopGameSystems();
+    showScreen("screen-recap");
+    const g = state.game;
+    const players = g.players || {};
+    const hidden = Object.values(players).filter(p => p.role === "hidden");
+    const foundCount = hidden.filter(p => p.status === "found").length;
+    const survivors = hidden.length - foundCount;
+
+    $("recap-hero").textContent = g.endReason === "caught" ? "🔎" : "⏱️";
+    $("recap-title").textContent = g.endReason === "caught" ? "Tous retrouvés !" : "Temps écoulé !";
+    $("recap-sub").textContent = `${foundCount} caché(s) trouvé(s) · ${survivors} survivant(s)`;
+
+    const list = $("recap-list");
+    list.innerHTML = "";
+    // Cachés
+    hidden.forEach(p => {
+      const row = document.createElement("div");
+      row.className = "recap-row";
+      const tag = p.status === "found"
+        ? `<span class="tag found">Trouvé</span>`
+        : `<span class="tag safe">A survécu</span>`;
+      row.innerHTML = `<span style="flex:1">${escapeHtml(p.name)}</span>${tag}`;
+      list.appendChild(row);
+    });
+    // Chercheurs
+    Object.values(players).filter(p => p.role === "seeker").forEach(p => {
+      const row = document.createElement("div");
+      row.className = "recap-row";
+      row.innerHTML = `<span style="flex:1">${escapeHtml(p.name)}</span><span class="role-badge seeker">Chercheur</span>`;
+      list.appendChild(row);
+    });
+  }
+
+  /* =====================================================================
+     NETTOYAGE / SORTIE
+  ===================================================================== */
+  function stopGameSystems(){
+    if (state.watchId != null){ navigator.geolocation.clearWatch(state.watchId); state.watchId = null; }
+    if (state.gameLoop){ clearInterval(state.gameLoop); state.gameLoop = null; }
+    if (state.wakeLock){ state.wakeLock.release?.(); state.wakeLock = null; }
+  }
+
+  async function leaveParty(){
+    stopGameSystems();
+    if (state.unsub){ state.unsub(); state.unsub = null; }
+    if (state.code){
+      // Retire mon joueur
+      await remove(ref(db, `games/${state.code}/players/${state.playerId}`)).catch(()=>{});
+    }
+    cleanupAndGoHome();
+  }
+
+  function cleanupAndGoHome(){
+    stopGameSystems();
+    // Reset partiel de l'état (on garde playerId et pseudo)
+    state.code = null; state.isHost = false; state.game = null; state.role = null;
+    state.revealed = {}; state.markers = {}; state.centered = false; state.lastRevealIndex = -1;
+    showScreen("screen-home");
+  }
+
+  $("btn-leave").addEventListener("click", leaveParty);
+  $("btn-quit-game").addEventListener("click", () => {
+    if (confirm("Quitter la partie ?")) leaveParty();
+  });
+  $("btn-home").addEventListener("click", cleanupAndGoHome);
+  $("btn-recenter").addEventListener("click", () => {
+    const me = state.game?.players?.[state.playerId];
+    if (me?.lat != null) state.map.setView([me.lat, me.lng], 16);
+  });
+
+  /* =====================================================================
+     PARTAGE DU CODE (affichage uniquement — aucun impact sur le jeu)
+  ===================================================================== */
+  $("btn-copy-code").addEventListener("click", async () => {
+    if (!state.code) return;
+    try {
+      await navigator.clipboard.writeText(state.code);
+      toast("Code copié ✅");
+    } catch(e){
+      toast("Code : " + state.code);
+    }
+  });
+  $("btn-share-code").addEventListener("click", async () => {
+    if (!state.code) return;
+    const text = `Rejoins ma partie de Cache-Cache GPS avec le code ${state.code} !`;
+    if (navigator.share){
+      try { await navigator.share({ title:"Cache-Cache GPS", text, url:location.href }); }
+      catch(e){ /* annulé par l'utilisateur */ }
+    } else {
+      try { await navigator.clipboard.writeText(`${text} ${location.href}`); toast("Invitation copiée ✅"); }
+      catch(e){ toast("Code : " + state.code); }
+    }
+  });
+
+  // Prévient avant de fermer l'onglet en pleine partie
+  window.addEventListener("beforeunload", e => {
+    if (state.code && state.game?.status === "running"){ e.preventDefault(); e.returnValue = ""; }
+  });
+</script>
+</body>
+</html>
